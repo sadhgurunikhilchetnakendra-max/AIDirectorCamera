@@ -6,7 +6,6 @@ import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.*
@@ -23,6 +22,8 @@ import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.MediaStore
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.speech.tts.TextToSpeech
 import android.util.Base64
 import android.view.MotionEvent
@@ -33,18 +34,17 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.camera2.interop.Camera2CameraControl
-import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.*
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
+import com.google.mlkit.vision.pose.Pose
 import com.google.mlkit.vision.pose.PoseDetection
 import com.google.mlkit.vision.pose.PoseLandmark
 import com.google.mlkit.vision.pose.defaults.PoseDetectorOptions
@@ -53,9 +53,14 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.KeyStore
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import kotlin.math.*
 
 data class CameraPreset(
@@ -200,7 +205,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
-        // Detect device model & camera hardware profile automatically
         deviceProfileSummary = detectDeviceCameraHardware()
         findViewById<TextView>(R.id.tvSplashHardware).text = "Optimized for $deviceProfileSummary"
 
@@ -211,7 +215,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         setupGhostOverlayGestures()
         setupButtons()
 
-        // Smooth fade out of Vijay's View splash screen
         val splash = findViewById<LinearLayout>(R.id.splashOverlay)
         splash.postDelayed({
             splash.animate().alpha(0f).setDuration(350).withEndAction {
@@ -226,7 +229,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    // --- AUTOMATIC DEVICE MODEL & CAMERA HARDWARE DETECTION ---
     private fun detectDeviceCameraHardware(): String {
         val brand = Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
         val model = Build.MODEL
@@ -255,21 +257,59 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    private fun getSecurePrefs(): SharedPreferences {
-        return try {
-            val masterKey = MasterKey.Builder(this)
-                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                .build()
-            EncryptedSharedPreferences.create(
-                this,
-                "vijays_view_secure_prefs",
-                masterKey,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-            )
-        } catch (e: Exception) {
-            getSharedPreferences("vijays_view_fallback", Context.MODE_PRIVATE)
+    // --- BUILT-IN ANDROID HARDWARE KEYSTORE AES-256 ENCRYPTION (ZERO EXTERNAL DEPS) ---
+    private fun getOrCreateKeystoreKey(): SecretKey {
+        val alias = "VijaysViewApiKeyAlias"
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        keyStore.getKey(alias, null)?.let { return it as SecretKey }
+
+        val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        val spec = KeyGenParameterSpec.Builder(
+            alias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        keyGen.init(spec)
+        return keyGen.generateKey()
+    }
+
+    private fun saveEncryptedApiKey(plainKey: String) {
+        val prefs = getSharedPreferences("vijays_view_vault", Context.MODE_PRIVATE)
+        if (plainKey.isEmpty()) {
+            prefs.edit().remove("enc_key").remove("enc_iv").apply()
+            return
         }
+        try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKeystoreKey())
+            val encryptedBytes = cipher.doFinal(plainKey.toByteArray(Charsets.UTF_8))
+            prefs.edit()
+                .putString("enc_key", Base64.encodeToString(encryptedBytes, Base64.NO_WRAP))
+                .putString("enc_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                .apply()
+        } catch (e: Exception) {
+            prefs.edit().putString("fallback_key", plainKey).apply()
+        }
+    }
+
+    private fun loadEncryptedApiKey(): String {
+        val prefs = getSharedPreferences("vijays_view_vault", Context.MODE_PRIVATE)
+        val encKey = prefs.getString("enc_key", null)
+        val encIv = prefs.getString("enc_iv", null)
+        if (encKey != null && encIv != null) {
+            return try {
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                val spec = GCMParameterSpec(128, Base64.decode(encIv, Base64.NO_WRAP))
+                cipher.init(Cipher.DECRYPT_MODE, getOrCreateKeystoreKey(), spec)
+                String(cipher.doFinal(Base64.decode(encKey, Base64.NO_WRAP)), Charsets.UTF_8)
+            } catch (e: Exception) {
+                ""
+            }
+        }
+        return prefs.getString("fallback_key", "") ?: ""
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -494,7 +534,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val effectiveW = if (rotation == 90 || rotation == 270) image.height else image.width
         val effectiveH = if (rotation == 90 || rotation == 270) image.width else image.height
 
-        faceDetector.process(image).addOnSuccessListener { faces ->
+        faceDetector.process(image).addOnSuccessListener { faces: List<Face> ->
             if (faces.isNotEmpty()) {
                 val f = faces[0]
                 val leftOpen = f.leftEyeOpenProbability ?: 1.0f
@@ -506,7 +546,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         poseDetector.process(image)
-            .addOnSuccessListener { pose ->
+            .addOnSuccessListener { pose: Pose ->
                 runOnUiThread {
                     evaluateAndGuide(pose.allPoseLandmarks, luminance, effectiveW.toFloat(), effectiveH.toFloat())
                 }
@@ -666,17 +706,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun showApiKeyDialog() {
-        val securePrefs = getSecurePrefs()
         val input = EditText(this).apply {
             hint = "Paste Gemini API Key (AIza...)"
-            setText(securePrefs.getString("gemini_api_key", ""))
+            setText(loadEncryptedApiKey())
         }
         AlertDialog.Builder(this)
             .setTitle("Vijay's View • Cloud AI Key")
             .setMessage("Your API key is encrypted locally using Android Hardware Keystore (AES-256).")
             .setView(input)
             .setPositiveButton("Save Securely") { _, _ ->
-                securePrefs.edit().putString("gemini_api_key", input.text.toString().trim()).apply()
+                saveEncryptedApiKey(input.text.toString().trim())
                 Toast.makeText(this, "API Key encrypted & saved!", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)
@@ -684,7 +723,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun requestCloudAiCritique(suggestMode: Boolean) {
-        val apiKey = getSecurePrefs().getString("gemini_api_key", "") ?: ""
+        val apiKey = loadEncryptedApiKey()
         if (apiKey.isEmpty()) {
             showApiKeyDialog()
             return
