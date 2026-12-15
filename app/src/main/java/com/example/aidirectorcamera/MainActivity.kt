@@ -79,7 +79,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var cameraExecutor: ExecutorService
     private lateinit var photoSaveExecutor: ExecutorService
 
-    private var camera: Camera? = null
+    private var camera: androidx.camera.core.Camera? = null
     private var imageCapture: ImageCapture? = null
     private var lensFacing = CameraSelector.LENS_FACING_BACK
     private var deviceProfileSummary = ""
@@ -442,7 +442,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 it.surfaceProvider = viewFinder.surfaceProvider
             }
 
-            // Use Zero-Shutter-Lag / Max Quality hardware pipeline
             imageCapture = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                 .build()
@@ -495,7 +494,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val effectiveW = if (rotation == 90 || rotation == 270) image.height else image.width
         val effectiveH = if (rotation == 90 || rotation == 270) image.width else image.height
 
-        // Run Face Smile/Eye check alongside Pose Detection
         faceDetector.process(image).addOnSuccessListener { faces ->
             if (faces.isNotEmpty()) {
                 val f = faces[0]
@@ -788,7 +786,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 val rotation = imageProxy.imageInfo.rotationDegrees
                 imageProxy.close()
 
-                // Process rotation, aspect crop, color grade, and JPEG save off the UI thread for zero lag
                 photoSaveExecutor.execute {
                     val matrix = Matrix().apply {
                         postRotate(rotation.toFloat())
