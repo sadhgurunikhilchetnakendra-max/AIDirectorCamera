@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+
+    <!-- Deep Obsidian Circular Badge -->
+    <path
+        android:fillColor="#10131A"
+        android:pathData="M60,4A56,56 0 1,1 60,116A56,56 0 1,1 60,4Z" />
+
+    <!-- Outer Gold Camera Ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M60,10A50,50 0 1,1 60,110A50,50 0 1,1 60,10Z"
+        android:strokeColor="#FFD54F"
+        android:strokeWidth="3.5" />
+
+    <!-- Emerald AI Viewfinder Brackets -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M30,42 L30,30 L42,30 M78,30 L90,30 L90,42 M90,78 L90,90 L78,90 M42,90 L30,90 L30,78"
+        android:strokeColor="#00FF88"
+        android:strokeLineCap="round"
+        android:strokeWidth="4" />
+
+    <!-- Inner Aperture Lens Ring -->
+    <path
+        android:fillColor="#18222F"
+        android:pathData="M60,34A26,26 0 1,1 60,86A26,26 0 1,1 60,34Z"
+        android:strokeColor="#00E5FF"
+        android:strokeWidth="2.5" />
+
+    <!-- Stylized 'V' Golden Monogram -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M47,49 L60,73 L73,49"
+        android:strokeColor="#FFD54F"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.5" />
+
+    <!-- AI Focus Sparkle Dot -->
+    <path
+        android:fillColor="#00FF88"
+        android:pathData="M60,44A3.5,3.5 0 1,1 60,51A3.5,3.5 0 1,1 60,44Z" />
+</vector>
