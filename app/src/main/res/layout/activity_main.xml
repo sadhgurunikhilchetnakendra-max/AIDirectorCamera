@@ -10,37 +10,68 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Custom AI Guidance & Grid Overlay -->
+    <!-- Ghost Reference Photo Overlay (Drag / Pinch / Rotate / Opacity) -->
+    <ImageView
+        android:id="@+id/ivGhostOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0.40"
+        android:scaleType="fitCenter"
+        android:visibility="gone" />
+
+    <!-- Custom AI HUD, Horizon Leveler, Pose Silhouettes & Aspect Crop -->
     <com.example.aidirectorcamera.OverlayView
         android:id="@+id/overlayView"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Bottom Thumb-Friendly Control Dock -->
+    <!-- Top Clean Brand & Smart Tools Bar -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:background="#CC111116"
-        android:orientation="vertical"
-        android:paddingTop="10dp"
-        android:paddingBottom="22dp">
+        android:layout_gravity="top"
+        android:layout_marginTop="36dp"
+        android:orientation="vertical">
 
-        <!-- Live Auto-Settings Readout -->
-        <TextView
-            android:id="@+id/tvAutoMetrics"
+        <!-- App Title & Detected Device Hardware Badge -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center"
-            android:text="Preset: Portrait | Zoom: 1.0x | Light: Auto"
-            android:textColor="#B0BEC5"
-            android:textSize="12sp" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="14dp"
+            android:paddingBottom="6dp">
 
-        <!-- Horizontal Scrollable Presets Bar -->
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:src="@drawable/ic_vijays_view_logo" />
+
+            <TextView
+                android:id="@+id/tvBrandHeader"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:text="Vijay's View • App by Vijay Narmada"
+                android:textColor="#FFD54F"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnApiKey"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:backgroundTint="#9914161F"
+                android:text="🔐 Key"
+                android:textColor="#FFFFFF"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <!-- Scrollable Smart Tools Strip -->
         <HorizontalScrollView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
             android:scrollbars="none">
 
             <LinearLayout
@@ -50,13 +81,173 @@
                 android:paddingHorizontal="12dp">
 
                 <Button
+                    android:id="@+id/btnAiCritique"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:backgroundTint="#00FF88"
+                    android:text="✨ AI Coach"
+                    android:textColor="#000000"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnSuggestPoses"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:backgroundTint="#AA181A22"
+                    android:text="💡 Pose Ideas"
+                    android:textColor="#FFD54F"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnImportPose"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:backgroundTint="#AA181A22"
+                    android:text="🖼 Ref Photo"
+                    android:textColor="#00FFCC"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnPoseSilhouette"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:backgroundTint="#AA181A22"
+                    android:text="🧍 Outline"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnAspectRatio"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:backgroundTint="#AA181A22"
+                    android:text="📐 Full"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnFilmLook"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:backgroundTint="#AA181A22"
+                    android:text="🎨 Natural"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnVoiceToggle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:backgroundTint="#AA181A22"
+                    android:text="🔊 Voice"
+                    android:textColor="#00FF88"
+                    android:textSize="11sp" />
+            </LinearLayout>
+        </HorizontalScrollView>
+    </LinearLayout>
+
+    <!-- Ghost Overlay Opacity Slider Bar -->
+    <LinearLayout
+        android:id="@+id/layoutOverlayControls"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="112dp"
+        android:background="#CC12141C"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="6dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Opacity"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp" />
+
+        <SeekBar
+            android:id="@+id/seekOverlayOpacity"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:max="85"
+            android:progress="40" />
+
+        <Button
+            android:id="@+id/btnClearOverlay"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:backgroundTint="#B71C1C"
+            android:text="Remove"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp" />
+    </LinearLayout>
+
+    <!-- Cloud AI Coach & Pose Suggestions Card -->
+    <TextView
+        android:id="@+id/tvAiCritiqueBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="156dp"
+        android:background="#E610141C"
+        android:padding="12dp"
+        android:textColor="#E0F7FA"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <!-- Bottom Thumb-Friendly Control Dock -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="#E60D0E12"
+        android:orientation="vertical"
+        android:paddingTop="8dp"
+        android:paddingBottom="20dp">
+
+        <!-- Auto-Detected Phone Model & Camera Hardware Status -->
+        <TextView
+            android:id="@+id/tvAutoMetrics"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="Detecting Phone Camera Hardware..."
+            android:textColor="#90A4AE"
+            android:textSize="11sp" />
+
+        <!-- One-Tap Photography Presets -->
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:paddingHorizontal="14dp">
+
+                <Button
                     android:id="@+id/btnPresetPortrait"
                     style="?android:attr/buttonBarButtonStyle"
                     android:layout_width="wrap_content"
-                    android:layout_height="38dp"
+                    android:layout_height="34dp"
                     android:layout_marginEnd="6dp"
                     android:backgroundTint="#00FF88"
-                    android:text="Portrait"
+                    android:text="Auto Portrait"
                     android:textColor="#000000"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -65,9 +256,9 @@
                     android:id="@+id/btnPresetFullBody"
                     style="?android:attr/buttonBarButtonStyle"
                     android:layout_width="wrap_content"
-                    android:layout_height="38dp"
+                    android:layout_height="34dp"
                     android:layout_marginEnd="6dp"
-                    android:backgroundTint="#2A2A35"
+                    android:backgroundTint="#232530"
                     android:text="Full Body"
                     android:textColor="#FFFFFF"
                     android:textSize="12sp" />
@@ -76,10 +267,21 @@
                     android:id="@+id/btnPresetLowAngle"
                     style="?android:attr/buttonBarButtonStyle"
                     android:layout_width="wrap_content"
-                    android:layout_height="38dp"
+                    android:layout_height="34dp"
                     android:layout_marginEnd="6dp"
-                    android:backgroundTint="#2A2A35"
+                    android:backgroundTint="#232530"
                     android:text="Hero Low-Angle"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnPresetCinematic"
+                    style="?android:attr/buttonBarButtonStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:backgroundTint="#232530"
+                    android:text="Rule of Thirds"
                     android:textColor="#FFFFFF"
                     android:textSize="12sp" />
 
@@ -87,19 +289,19 @@
                     android:id="@+id/btnPresetSelfie"
                     style="?android:attr/buttonBarButtonStyle"
                     android:layout_width="wrap_content"
-                    android:layout_height="38dp"
-                    android:backgroundTint="#2A2A35"
+                    android:layout_height="34dp"
+                    android:backgroundTint="#232530"
                     android:text="Selfie / Vlog"
                     android:textColor="#FFFFFF"
                     android:textSize="12sp" />
             </LinearLayout>
         </HorizontalScrollView>
 
-        <!-- Primary Action Row: Auto-Snap, Shutter & Flip -->
+        <!-- Primary Action Row: Auto-Snap, Last Photo Thumbnail, Shutter, Flip -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="10dp"
             android:gravity="center"
             android:orientation="horizontal"
             android:paddingHorizontal="16dp">
@@ -107,7 +309,7 @@
             <Button
                 android:id="@+id/btnToggleAutoSnap"
                 android:layout_width="0dp"
-                android:layout_height="46dp"
+                android:layout_height="44dp"
                 android:layout_weight="1"
                 android:backgroundTint="#00695C"
                 android:text="Auto-Snap: ON"
@@ -116,9 +318,9 @@
 
             <Button
                 android:id="@+id/btnCapture"
-                android:layout_width="84dp"
-                android:layout_height="64dp"
-                android:layout_marginHorizontal="14dp"
+                android:layout_width="78dp"
+                android:layout_height="58dp"
+                android:layout_marginHorizontal="12dp"
                 android:backgroundTint="#FFFFFF"
                 android:text="SNAP"
                 android:textColor="#000000"
@@ -127,14 +329,66 @@
             <Button
                 android:id="@+id/btnFlipCamera"
                 android:layout_width="0dp"
-                android:layout_height="46dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="8dp"
                 android:layout_weight="1"
-                android:backgroundTint="#2A2A35"
+                android:backgroundTint="#232530"
                 android:text="Flip / Grid"
                 android:textColor="#FFFFFF"
                 android:textSize="11sp" />
+
+            <ImageView
+                android:id="@+id/ivLastThumbnail"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="#232530"
+                android:scaleType="centerCrop"
+                android:src="@drawable/ic_vijays_view_logo" />
         </LinearLayout>
 
+    </LinearLayout>
+
+    <!-- Branded Splash Screen Overlay ("Vijay's View" - App by Vijay Narmada) -->
+    <LinearLayout
+        android:id="@+id/splashOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#0B0D12"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <ImageView
+            android:layout_width="124dp"
+            android:layout_height="124dp"
+            android:src="@drawable/ic_vijays_view_logo" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="Vijay's View"
+            android:textColor="#FFFFFF"
+            android:textSize="30sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="App by Vijay Narmada"
+            android:textColor="#FFD54F"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvSplashHardware"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="Calibrating Device Camera &amp; AI Director..."
+            android:textColor="#00FF88"
+            android:textSize="12sp" />
     </LinearLayout>
 
 </FrameLayout>
