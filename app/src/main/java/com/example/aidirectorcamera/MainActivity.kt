@@ -41,9 +41,6 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.face.Face
-import com.google.mlkit.vision.face.FaceDetection
-import com.google.mlkit.vision.face.FaceDetectorOptions
 import com.google.mlkit.vision.pose.Pose
 import com.google.mlkit.vision.pose.PoseDetection
 import com.google.mlkit.vision.pose.PoseLandmark
@@ -102,7 +99,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var voiceEnabled = true
     private var alignedStartTime = 0L
     private var isCapturing = false
-    private var isSubjectSmilingOrReady = true
 
     private var tts: TextToSpeech? = null
     private var lastSpokenInstruction = ""
@@ -154,15 +150,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         PoseDetection.getClient(
             PoseDetectorOptions.Builder()
                 .setDetectorMode(PoseDetectorOptions.STREAM_MODE)
-                .build()
-        )
-    }
-
-    private val faceDetector by lazy {
-        FaceDetection.getClient(
-            FaceDetectorOptions.Builder()
-                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-                .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
                 .build()
         )
     }
@@ -257,7 +244,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    // --- BUILT-IN ANDROID HARDWARE KEYSTORE AES-256 ENCRYPTION (ZERO EXTERNAL DEPS) ---
     private fun getOrCreateKeystoreKey(): SecretKey {
         val alias = "VijaysViewApiKeyAlias"
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -534,17 +520,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val effectiveW = if (rotation == 90 || rotation == 270) image.height else image.width
         val effectiveH = if (rotation == 90 || rotation == 270) image.width else image.height
 
-        faceDetector.process(image).addOnSuccessListener { faces: List<Face> ->
-            if (faces.isNotEmpty()) {
-                val f = faces[0]
-                val leftOpen = f.leftEyeOpenProbability ?: 1.0f
-                val rightOpen = f.rightEyeOpenProbability ?: 1.0f
-                isSubjectSmilingOrReady = (leftOpen > 0.45f && rightOpen > 0.45f)
-            } else {
-                isSubjectSmilingOrReady = true
-            }
-        }
-
         poseDetector.process(image)
             .addOnSuccessListener { pose: Pose ->
                 runOnUiThread {
@@ -599,6 +574,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         var maxY = Float.MIN_VALUE
         val normalizedPoints = mutableListOf<PointF>()
         var nosePoint: PointF? = null
+        var leftEyeVisible = false
+        var rightEyeVisible = false
 
         for (lm in landmarks) {
             if (lm.inFrameLikelihood > 0.55f) {
@@ -607,7 +584,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 if (lensFacing == CameraSelector.LENS_FACING_FRONT) nx = 1f - nx
                 normalizedPoints.add(PointF(nx, ny))
 
-                if (lm.landmarkType == PoseLandmark.NOSE) nosePoint = PointF(nx, ny)
+                when (lm.landmarkType) {
+                    PoseLandmark.NOSE -> nosePoint = PointF(nx, ny)
+                    PoseLandmark.LEFT_EYE -> leftEyeVisible = true
+                    PoseLandmark.RIGHT_EYE -> rightEyeVisible = true
+                }
                 minX = min(minX, nx)
                 maxX = max(maxX, nx)
                 minY = min(minY, ny)
@@ -615,6 +596,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
         }
         overlayView.posePoints = normalizedPoints
+        val isFacingCamera = (nosePoint != null && (leftEyeVisible || rightEyeVisible))
 
         if (nosePoint != null && now - lastFocusTime > 1600 && viewFinder.width > 0) {
             lastFocusTime = now
@@ -654,7 +636,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             tiltError > 7.0f -> "⬇ Tilt camera DOWN" to "Tilt down"
             subjectHeightFill > activePreset.targetSubjectFill + 0.14f && currentZoom <= 1.05f -> "🚶 Step back slightly" to "Step back"
             !isZoomGood -> "🔍 Auto-adjusting zoom..." to ""
-            !isSubjectSmilingOrReady -> "👀 Open eyes & smile!" to "Smile"
+            !isFacingCamera -> "👀 Look toward camera!" to "Look at camera"
             else -> "✨ Perfect! Hold steady" to "Hold steady"
         }
 
@@ -665,7 +647,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             tts?.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, "guide")
         }
 
-        val allAligned = isCentered && isAngleGood && isLevelGood && isZoomGood && isSubjectSmilingOrReady
+        val allAligned = isCentered && isAngleGood && isLevelGood && isZoomGood
         if (allAligned && !overlayView.isAligned) {
             triggerAlignmentHaptic()
         }
@@ -900,6 +882,5 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         cameraExecutor.shutdown()
         photoSaveExecutor.shutdown()
         poseDetector.close()
-        faceDetector.close()
     }
 }
