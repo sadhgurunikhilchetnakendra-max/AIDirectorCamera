@@ -9,185 +9,203 @@ import kotlin.math.abs
 class OverlayView(context: Context, attrs: AttributeSet?) : View(context, attrs) {
 
     var showGrid = true
-    var targetNormX = 0.5f
-    var offsetX = 0f
-    var tiltErrorDeg = 0f
+    var aspectMode = 0 // 0=3:4, 1=4:5, 2=1:1, 3=9:16
     var rollDegrees = 0f
-    var isAligned = false
-    var guidanceText = "Point camera at subject"
-    var countdownText = ""
-    var posePoints: List<PointF> = emptyList()
+    var filmWashColor = Color.TRANSPARENT
 
-    var poseSilhouetteMode = 0 // 0=Off, 1=Standing, 2=Portrait, 3=S-Curve
-    var aspectMode = 0         // 0=Full, 1=3:4, 2=1:1, 3=9:16
-    var filmTintColor = Color.TRANSPARENT
+    // Interactive Framed Target Rectangle (Normalized 0..1)
+    var targetRectNorm: RectF? = null
+    var subjectRectNorm: RectF? = null
+    var isFrameAligned = false
+
+    // Minimalist White Pose Guide Lines (0 = Off, 1..5 = Editorial Poses)
+    var poseGuideIndex = 0
+
+    // iOS Tap-to-Focus Yellow Reticle
+    var focusTapPoint: PointF? = null
+    var focusTapTimestamp = 0L
+
+    private val maskPaint = Paint().apply {
+        color = Color.argb(215, 0, 0, 0)
+        style = Paint.Style.FILL
+    }
 
     private val gridPaint = Paint().apply {
-        color = Color.argb(60, 255, 255, 255)
-        strokeWidth = 2f
+        color = Color.argb(55, 255, 255, 255)
+        strokeWidth = 1.5f
         style = Paint.Style.STROKE
     }
 
-    private val horizonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val levelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        strokeWidth = 2.5f
+        style = Paint.Style.STROKE
+    }
+
+    private val frameReticlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         strokeWidth = 4f
         style = Paint.Style.STROKE
     }
 
-    private val silhouettePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(135, 0, 255, 204)
-        strokeWidth = 5f
+    private val subjectGuidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(110, 255, 255, 255)
+        strokeWidth = 2f
         style = Paint.Style.STROKE
-        pathEffect = DashPathEffect(floatArrayOf(18f, 12f), 0f)
+        pathEffect = DashPathEffect(floatArrayOf(12f, 10f), 0f)
     }
 
-    private val maskPaint = Paint().apply {
-        color = Color.argb(190, 0, 0, 0)
-        style = Paint.Style.FILL
-    }
-
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        strokeWidth = 5f
+    private val poseSilhouettePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(150, 255, 255, 255)
+        strokeWidth = 3.5f
         style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
     }
 
-    private val targetDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-
-    private val landmarkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(165, 0, 255, 204)
-        style = Paint.Style.FILL
-    }
-
-    private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(200, 14, 15, 20)
-        style = Paint.Style.FILL
-    }
-
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 37f
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    }
-
-    private val countdownPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#00FF88")
-        textSize = 150f
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    private val focusSquarePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#FFD60A")
+        strokeWidth = 3f
+        style = Paint.Style.STROKE
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
-        val targetX = w * targetNormX
-        val cy = h * 0.47f
 
-        if (filmTintColor != Color.TRANSPARENT) {
-            canvas.drawColor(filmTintColor)
+        if (filmWashColor != Color.TRANSPARENT) {
+            canvas.drawColor(filmWashColor)
         }
 
-        // Aspect Ratio Crop Bars
-        when (aspectMode) {
-            1 -> {
-                val barH = ((h - w * (4f / 3f)) / 2f).coerceAtLeast(0f)
-                canvas.drawRect(0f, 0f, w, barH, maskPaint)
-                canvas.drawRect(0f, h - barH, w, h, maskPaint)
-            }
-            2 -> {
-                val barH = ((h - w) / 2f).coerceAtLeast(0f)
-                canvas.drawRect(0f, 0f, w, barH, maskPaint)
-                canvas.drawRect(0f, h - barH, w, h, maskPaint)
-            }
-            3 -> {
-                val barW = ((w - h * (9f / 16f)) / 2f).coerceAtLeast(0f)
-                canvas.drawRect(0f, 0f, barW, h, maskPaint)
-                canvas.drawRect(w - barW, 0f, w, h, maskPaint)
-            }
+        // Aspect Ratio Framing Bars (3:4, 4:5, 1:1, 9:16)
+        val activeBounds = getActiveCropBounds(w, h)
+        if (activeBounds.top > 0f) {
+            canvas.drawRect(0f, 0f, w, activeBounds.top, maskPaint)
+            canvas.drawRect(0f, activeBounds.bottom, w, h, maskPaint)
+        }
+        if (activeBounds.left > 0f) {
+            canvas.drawRect(0f, 0f, activeBounds.left, h, maskPaint)
+            canvas.drawRect(activeBounds.right, 0f, w, h, maskPaint)
         }
 
+        // Subtle iOS Rule-of-Thirds Grid & Center Horizon Level
         if (showGrid) {
-            canvas.drawLine(w / 3f, 0f, w / 3f, h, gridPaint)
-            canvas.drawLine(2f * w / 3f, 0f, 2f * w / 3f, h, gridPaint)
-            canvas.drawLine(0f, h / 3f, w, h / 3f, gridPaint)
-            canvas.drawLine(0f, 2f * h / 3f, w, 2f * h / 3f, gridPaint)
+            val cw = activeBounds.width()
+            val ch = activeBounds.height()
+            canvas.drawLine(activeBounds.left + cw / 3f, activeBounds.top, activeBounds.left + cw / 3f, activeBounds.bottom, gridPaint)
+            canvas.drawLine(activeBounds.left + 2f * cw / 3f, activeBounds.top, activeBounds.left + 2f * cw / 3f, activeBounds.bottom, gridPaint)
+            canvas.drawLine(activeBounds.left, activeBounds.top + ch / 3f, activeBounds.right, activeBounds.top + ch / 3f, gridPaint)
+            canvas.drawLine(activeBounds.left, activeBounds.top + 2f * ch / 3f, activeBounds.right, activeBounds.top + 2f * ch / 3f, gridPaint)
+
+            val cx = activeBounds.centerX()
+            val cy = activeBounds.centerY()
+            val isLevel = abs(rollDegrees) < 1.5f
+            levelPaint.color = if (isLevel) Color.parseColor("#FFD60A") else Color.argb(110, 255, 255, 255)
+            canvas.save()
+            canvas.rotate(-rollDegrees, cx, cy)
+            canvas.drawLine(cx - 75f, cy, cx - 22f, cy, levelPaint)
+            canvas.drawLine(cx + 22f, cy, cx + 75f, cy, levelPaint)
+            canvas.restore()
         }
 
-        // Live Horizon Leveler Line (Turns green when phone is level)
-        val isLevel = abs(rollDegrees) < 2.0f
-        horizonPaint.color = if (isLevel) Color.argb(170, 0, 255, 136) else Color.argb(140, 255, 214, 0)
-        canvas.save()
-        canvas.rotate(-rollDegrees, w / 2f, cy)
-        canvas.drawLine(w * 0.25f, cy, w * 0.38f, cy, horizonPaint)
-        canvas.drawLine(w * 0.62f, cy, w * 0.75f, cy, horizonPaint)
-        canvas.restore()
+        // Minimalist Editorial Pose Guide Outline
+        drawEditorialPoseGuide(canvas, activeBounds)
 
-        drawPoseSilhouette(canvas, w, h)
-
-        for (pt in posePoints) {
-            canvas.drawCircle(pt.x * w, pt.y * h, 6f, landmarkPaint)
+        // Live Subject Box (Dashed) vs. Target Composition Frame (Solid Corner Brackets)
+        subjectRectNorm?.let { s ->
+            val sr = RectF(s.left * w, s.top * h, s.right * w, s.bottom * h)
+            canvas.drawRoundRect(sr, 16f, 16f, subjectGuidePaint)
         }
 
-        val activeColor = if (isAligned) Color.parseColor("#00FF88") else Color.parseColor("#FFD600")
-        ringPaint.color = activeColor
-        targetDotPaint.color = activeColor
-
-        canvas.drawCircle(targetX, cy, 48f, ringPaint)
-
-        val bubbleX = (targetX + (offsetX * w * 0.45f)).coerceIn(70f, w - 70f)
-        val bubbleY = (cy + ((tiltErrorDeg / 45f) * h * 0.35f)).coerceIn(220f, h - 240f)
-        canvas.drawCircle(bubbleX, bubbleY, 20f, targetDotPaint)
-
-        if (!isAligned) {
-            canvas.drawLine(targetX, cy, bubbleX, bubbleY, ringPaint)
+        targetRectNorm?.let { t ->
+            val tr = RectF(t.left * w, t.top * h, t.right * w, t.bottom * h)
+            frameReticlePaint.color = if (isFrameAligned) Color.parseColor("#FFD60A") else Color.WHITE
+            drawCornerBrackets(canvas, tr, 36f, frameReticlePaint)
         }
 
-        val pillWidth = (textPaint.measureText(guidanceText) + 68f).coerceAtMost(w - 48f)
-        val pillTop = h - 315f
-        val pillBottom = h - 240f
-        canvas.drawRoundRect(
-            (w / 2f) - pillWidth / 2f, pillTop, (w / 2f) + pillWidth / 2f, pillBottom,
-            38f, 38f, pillBgPaint
-        )
-        textPaint.color = activeColor
-        canvas.drawText(guidanceText, w / 2f, pillTop + 49f, textPaint)
-
-        if (countdownText.isNotEmpty()) {
-            canvas.drawText(countdownText, w / 2f, cy - 90f, countdownPaint)
+        // iOS Tap-to-Focus Square (Fades after 2.2 seconds)
+        focusTapPoint?.let { pt ->
+            if (System.currentTimeMillis() - focusTapTimestamp < 2200) {
+                val size = 56f
+                canvas.drawRect(pt.x - size, pt.y - size, pt.x + size, pt.y + size, focusSquarePaint)
+            }
         }
     }
 
-    private fun drawPoseSilhouette(canvas: Canvas, w: Float, h: Float) {
-        if (poseSilhouetteMode == 0) return
-        val cx = w * targetNormX
-        when (poseSilhouetteMode) {
-            1 -> {
-                canvas.drawCircle(cx, h * 0.23f, w * 0.08f, silhouettePaint)
-                val body = Path().apply {
-                    moveTo(cx - w * 0.16f, h * 0.35f); lineTo(cx + w * 0.16f, h * 0.35f)
-                    lineTo(cx + w * 0.12f, h * 0.56f); lineTo(cx + w * 0.15f, h * 0.80f)
-                    moveTo(cx - w * 0.16f, h * 0.35f); lineTo(cx - w * 0.12f, h * 0.56f)
-                    lineTo(cx - w * 0.10f, h * 0.80f)
-                }
-                canvas.drawPath(body, silhouettePaint)
+    fun getActiveCropBounds(w: Float, h: Float): RectF {
+        return when (aspectMode) {
+            0 -> { // 3:4
+                val targetH = w * (4f / 3f)
+                val top = ((h - targetH) / 2f).coerceAtLeast(0f)
+                RectF(0f, top, w, h - top)
             }
-            2 -> {
-                canvas.drawCircle(cx, h * 0.33f, w * 0.12f, silhouettePaint)
-                val shoulders = RectF(cx - w * 0.28f, h * 0.47f, cx + w * 0.28f, h * 0.72f)
-                canvas.drawArc(shoulders, 180f, 180f, false, silhouettePaint)
+            1 -> { // 4:5 Instagram Portrait
+                val targetH = w * (5f / 4f)
+                val top = ((h - targetH) / 2f).coerceAtLeast(0f)
+                RectF(0f, top, w, h - top)
             }
-            3 -> {
-                canvas.drawCircle(cx + w * 0.03f, h * 0.24f, w * 0.08f, silhouettePaint)
-                val posePath = Path().apply {
-                    moveTo(cx - w * 0.14f, h * 0.36f); lineTo(cx + w * 0.17f, h * 0.34f)
-                    lineTo(cx + w * 0.23f, h * 0.46f); lineTo(cx + w * 0.12f, h * 0.55f)
-                    lineTo(cx + w * 0.14f, h * 0.79f)
-                    moveTo(cx - w * 0.14f, h * 0.36f); lineTo(cx - w * 0.11f, h * 0.56f)
-                    lineTo(cx - w * 0.15f, h * 0.79f)
+            2 -> { // 1:1 Square
+                val top = ((h - w) / 2f).coerceAtLeast(0f)
+                RectF(0f, top, w, h - top)
+            }
+            else -> RectF(0f, 0f, w, h) // 9:16 Full
+        }
+    }
+
+    private fun drawCornerBrackets(canvas: Canvas, r: RectF, len: Float, paint: Paint) {
+        // Top-Left
+        canvas.drawLine(r.left, r.top + len, r.left, r.top, paint)
+        canvas.drawLine(r.left, r.top, r.left + len, r.top, paint)
+        // Top-Right
+        canvas.drawLine(r.right - len, r.top, r.right, r.top, paint)
+        canvas.drawLine(r.right, r.top, r.right, r.top + len, paint)
+        // Bottom-Left
+        canvas.drawLine(r.left, r.bottom - len, r.left, r.bottom, paint)
+        canvas.drawLine(r.left, r.bottom, r.left + len, r.bottom, paint)
+        // Bottom-Right
+        canvas.drawLine(r.right - len, r.bottom, r.right, r.bottom, paint)
+        canvas.drawLine(r.right, r.bottom - len, r.right, r.bottom, paint)
+    }
+
+    private fun drawEditorialPoseGuide(canvas: Canvas, b: RectF) {
+        if (poseGuideIndex == 0) return
+        val cx = b.centerX()
+        val cy = b.centerY()
+        val w = b.width()
+        val h = b.height()
+
+        when (poseGuideIndex) {
+            1 -> { // Editorial Portrait (Head & Shoulders Rule-of-Thirds)
+                canvas.drawCircle(cx, b.top + h * 0.30f, w * 0.11f, poseSilhouettePaint)
+                val arc = RectF(cx - w * 0.27f, b.top + h * 0.44f, cx + w * 0.27f, b.top + h * 0.72f)
+                canvas.drawArc(arc, 180f, 180f, false, poseSilhouettePaint)
+            }
+            2 -> { // Full-Body Editorial Stance
+                canvas.drawCircle(cx, b.top + h * 0.18f, w * 0.075f, poseSilhouettePaint)
+                val p = Path().apply {
+                    moveTo(cx - w * 0.15f, b.top + h * 0.30f); lineTo(cx + w * 0.15f, b.top + h * 0.30f)
+                    lineTo(cx + w * 0.11f, b.top + h * 0.54f); lineTo(cx + w * 0.14f, b.top + h * 0.84f)
+                    moveTo(cx - w * 0.15f, b.top + h * 0.30f); lineTo(cx - w * 0.11f, b.top + h * 0.54f)
+                    lineTo(cx - w * 0.09f, b.top + h * 0.84f)
                 }
-                canvas.drawPath(posePath, silhouettePaint)
+                canvas.drawPath(p, poseSilhouettePaint)
+            }
+            3 -> { // Walking Candid (Off-center Left Third)
+                val px = b.left + w * 0.38f
+                canvas.drawCircle(px, b.top + h * 0.22f, w * 0.075f, poseSilhouettePaint)
+                val p = Path().apply {
+                    moveTo(px - w * 0.13f, b.top + h * 0.34f); lineTo(px + w * 0.14f, b.top + h * 0.34f)
+                    lineTo(px + w * 0.18f, b.top + h * 0.82f)
+                    moveTo(px - w * 0.13f, b.top + h * 0.34f); lineTo(px - w * 0.16f, b.top + h * 0.82f)
+                }
+                canvas.drawPath(p, poseSilhouettePaint)
+            }
+            4 -> { // Seated Cafe / Low-Angle
+                canvas.drawCircle(cx + w * 0.04f, cy - h * 0.12f, w * 0.09f, poseSilhouettePaint)
+                val p = Path().apply {
+                    moveTo(cx - w * 0.16f, cy + h * 0.02f); lineTo(cx + w * 0.18f, cy)
+                    lineTo(cx + w * 0.10f, cy + h * 0.24f); lineTo(cx - w * 0.18f, cy + h * 0.24f)
+                    lineTo(cx - w * 0.14f, cy + h * 0.40f)
+                }
+                canvas.drawPath(p, poseSilhouettePaint)
             }
         }
     }
