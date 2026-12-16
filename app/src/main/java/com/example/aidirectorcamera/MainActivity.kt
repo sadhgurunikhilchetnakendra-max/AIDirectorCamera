@@ -2,19 +2,15 @@ package com.example.aidirectorcamera
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.graphics.*
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.net.Uri
 import android.os.Build
@@ -22,10 +18,6 @@ import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.MediaStore
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.speech.tts.TextToSpeech
-import android.util.Base64
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
@@ -45,28 +37,18 @@ import com.google.mlkit.vision.pose.Pose
 import com.google.mlkit.vision.pose.PoseDetection
 import com.google.mlkit.vision.pose.PoseLandmark
 import com.google.mlkit.vision.pose.defaults.PoseDetectorOptions
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.security.KeyStore
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
+import java.util.concurrent.TimeUnit
 import kotlin.math.*
 
-data class CameraPreset(
-    val name: String,
-    val targetSubjectFill: Float,
-    val idealPitchDeg: Float,
-    val targetScreenX: Float,
-    val evBiasOffset: Int,
-    val preferFrontCamera: Boolean
+data class FilmRecipe(
+    val id: String,
+    val washColor: Int,
+    val matrix: FloatArray?
 )
 
 class MainActivity : AppCompatActivity(), SensorEventListener {
@@ -74,77 +56,85 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var viewFinder: PreviewView
     private lateinit var overlayView: OverlayView
     private lateinit var ivGhostOverlay: ImageView
-    private lateinit var layoutOverlayControls: LinearLayout
-    private lateinit var tvAutoMetrics: TextView
-    private lateinit var tvAiCritiqueBanner: TextView
-    private lateinit var ivLastThumbnail: ImageView
+    private lateinit var layoutGhostControls: LinearLayout
+    private lateinit var layoutEvSlider: LinearLayout
+    private lateinit var tvSubtleHint: TextView
+    private lateinit var ivLastPhoto: ImageView
+    private lateinit var shutterInner: View
+
     private lateinit var cameraExecutor: ExecutorService
-    private lateinit var photoSaveExecutor: ExecutorService
+    private lateinit var photoExecutor: ExecutorService
 
     private var camera: androidx.camera.core.Camera? = null
     private var imageCapture: ImageCapture? = null
     private var lensFacing = CameraSelector.LENS_FACING_BACK
-    private var deviceProfileSummary = ""
-    private var lastSavedPhotoUri: Uri? = null
+    private var lastSavedUri: Uri? = null
 
     private lateinit var sensorManager: SensorManager
     private var accelerometer: Sensor? = null
-    private var currentPitchDeg = 0f
     private var currentRollDeg = 0f
 
-    private var currentZoom = 1.0f
-    private var lastHardwareAdjustTime = 0L
-    private var lastFocusTime = 0L
-    private var autoSnapEnabled = true
-    private var voiceEnabled = true
-    private var alignedStartTime = 0L
-    private var isCapturing = false
+    // Framed Interactive Features
+    private var autoFrameEnabled = false
+    private var skinSoftEnabled = false
+    private var aspectIndex = 0 // 0=3:4, 1=4:5, 2=1:1, 3=9:16
+    private val aspectLabels = listOf("3:4", "4:5", "1:1", "9:16")
 
-    private var tts: TextToSpeech? = null
-    private var lastSpokenInstruction = ""
-    private var lastSpokenTime = 0L
-    private var latestFrameBitmap: Bitmap? = null
+    private var printFinishIndex = 0 // 0=Plain, 1=Gallery White, 2=Paper + Date
+    private val printFinishLabels = listOf("Plain", "White Frame", "Film Date")
 
-    private var ghostScale = 1.0f
-    private var lastTouchX = 0f
-    private var lastTouchY = 0f
-    private lateinit var scaleDetector: ScaleGestureDetector
+    private var poseGuideIndex = 0
+    private val poseGuideLabels = listOf("Poses", "Portrait", "Full Body", "Candid", "Seated")
 
-    private val filmLooks = listOf(
-        Triple("Natural", Color.TRANSPARENT, null),
-        Triple("Golden Hour", Color.argb(26, 255, 179, 0), floatArrayOf(
-            1.12f, 0.05f, 0f, 0f, 10f,
-            0f, 1.04f, 0f, 0f, 4f,
-            0f, 0f, 0.88f, 0f, -6f,
+    // Authentic Film Stocks from Framed (CLEAN, P400, N1600, RELIC, GOLDEN, MONO)
+    private val filmRecipes = listOf(
+        FilmRecipe("CLEAN", Color.TRANSPARENT, null),
+        FilmRecipe("P400", Color.argb(18, 255, 210, 140), floatArrayOf(
+            1.06f, 0.04f, 0f, 0f, 8f,
+            0f, 1.03f, 0.02f, 0f, 6f,
+            0f, 0.03f, 0.94f, 0f, 4f,
             0f, 0f, 0f, 1f, 0f
         )),
-        Triple("Moody Film", Color.argb(28, 20, 45, 65), floatArrayOf(
-            0.94f, 0f, 0f, 0f, -6f,
-            0f, 0.98f, 0.03f, 0f, -4f,
-            0f, 0.04f, 1.08f, 0f, 6f,
+        FilmRecipe("N1600", Color.argb(22, 30, 65, 75), floatArrayOf(
+            0.96f, 0f, 0.04f, 0f, 4f,
+            0.02f, 1.04f, 0.04f, 0f, 6f,
+            0.04f, 0.06f, 1.08f, 0f, 10f,
             0f, 0f, 0f, 1f, 0f
         )),
-        Triple("B&W Noir", Color.argb(18, 0, 0, 0), floatArrayOf(
-            0.33f, 0.59f, 0.11f, 0f, 0f,
-            0.33f, 0.59f, 0.11f, 0f, 0f,
-            0.33f, 0.59f, 0.11f, 0f, 0f,
+        FilmRecipe("RELIC", Color.argb(26, 190, 140, 80), floatArrayOf(
+            1.14f, 0.08f, 0f, 0f, 12f,
+            0.04f, 1.00f, 0f, 0f, 6f,
+            0f, 0f, 0.80f, 0f, -4f,
+            0f, 0f, 0f, 1f, 0f
+        )),
+        FilmRecipe("GOLDEN", Color.argb(28, 255, 175, 0), floatArrayOf(
+            1.16f, 0.05f, 0f, 0f, 10f,
+            0f, 1.05f, 0f, 0f, 4f,
+            0f, 0f, 0.85f, 0f, -8f,
+            0f, 0f, 0f, 1f, 0f
+        )),
+        FilmRecipe("MONO", Color.argb(14, 0, 0, 0), floatArrayOf(
+            0.34f, 0.58f, 0.08f, 0f, 4f,
+            0.34f, 0.58f, 0.08f, 0f, 4f,
+            0.34f, 0.58f, 0.08f, 0f, 4f,
             0f, 0f, 0f, 1f, 0f
         ))
     )
-    private var filmIndex = 0
-    private val aspectNames = listOf("Full", "3:4", "1:1", "9:16")
-    private var aspectIndex = 0
-    private val poseGuideNames = listOf("Outline", "Standing", "Portrait", "S-Curve")
-    private var poseGuideIndex = 0
+    private var activeFilmIndex = 1 // Default to P400 film look
 
-    private val presets = mapOf(
-        "Auto Portrait" to CameraPreset("Auto Portrait", 0.65f, 2f, 0.50f, 1, false),
-        "Full Body" to CameraPreset("Full Body", 0.80f, 5f, 0.50f, 0, false),
-        "Hero Low-Angle" to CameraPreset("Hero Low-Angle", 0.78f, 18f, 0.50f, 0, false),
-        "Rule of Thirds" to CameraPreset("Rule of Thirds", 0.68f, 3f, 0.36f, 0, false),
-        "Selfie / Vlog" to CameraPreset("Selfie / Vlog", 0.60f, -6f, 0.50f, 2, true)
-    )
-    private var activePreset = presets["Auto Portrait"]!!
+    // Ghost Overlay Multi-Touch Pinch, Rotate & Drag
+    private var ghostScale = 1.0f
+    private var ghostRotation = 0f
+    private var lastTouchX = 0f
+    private var lastTouchY = 0f
+    private var prevAngle = 0f
+    private lateinit var scaleDetector: ScaleGestureDetector
+
+    // Draw-Your-Own-Frame Gesture State
+    private var drawStartX = 0f
+    private var drawStartY = 0f
+    private var isDrawingFrame = false
+    private var wasAlignedLastFrame = false
 
     private val poseDetector by lazy {
         PoseDetection.getClient(
@@ -154,22 +144,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         )
     }
 
-    private val pickReferenceImageLauncher =
+    private val pickOverlayLauncher =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
             uri?.let {
                 ivGhostOverlay.setImageURI(it)
                 ivGhostOverlay.visibility = View.VISIBLE
-                layoutOverlayControls.visibility = View.VISIBLE
-                ghostScale = 1.0f
-                ivGhostOverlay.scaleX = 1f
-                ivGhostOverlay.scaleY = 1f
-                ivGhostOverlay.translationX = 0f
-                ivGhostOverlay.translationY = 0f
-                Toast.makeText(this, "Drag or pinch reference photo to align!", Toast.LENGTH_SHORT).show()
+                layoutGhostControls.visibility = View.VISIBLE
+                resetGhostTransform()
+                tvSubtleHint.text = "PINCH, ROTATE OR DRAG OVERLAY TO MATCH POSE"
             }
         }
 
-    private val requestPermissionLauncher =
+    private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) startCamera()
             else Toast.makeText(this, "Camera permission required", Toast.LENGTH_LONG).show()
@@ -182,127 +168,54 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         viewFinder = findViewById(R.id.viewFinder)
         overlayView = findViewById(R.id.overlayView)
         ivGhostOverlay = findViewById(R.id.ivGhostOverlay)
-        layoutOverlayControls = findViewById(R.id.layoutOverlayControls)
-        tvAutoMetrics = findViewById(R.id.tvAutoMetrics)
-        tvAiCritiqueBanner = findViewById(R.id.tvAiCritiqueBanner)
-        ivLastThumbnail = findViewById(R.id.ivLastThumbnail)
+        layoutGhostControls = findViewById(R.id.layoutGhostControls)
+        layoutEvSlider = findViewById(R.id.layoutEvSlider)
+        tvSubtleHint = findViewById(R.id.tvSubtleHint)
+        ivLastPhoto = findViewById(R.id.ivLastPhoto)
+        shutterInner = findViewById(R.id.shutterInner)
 
         cameraExecutor = Executors.newSingleThreadExecutor()
-        photoSaveExecutor = Executors.newCachedThreadPool()
+        photoExecutor = Executors.newCachedThreadPool()
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
-        deviceProfileSummary = detectDeviceCameraHardware()
-        findViewById<TextView>(R.id.tvSplashHardware).text = "Optimized for $deviceProfileSummary"
+        // Apply default P400 film look
+        overlayView.filmWashColor = filmRecipes[activeFilmIndex].washColor
 
-        tts = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) tts?.language = Locale.US
-        }
+        setupGhostTouchGestures()
+        setupViewfinderTouchToFrameAndFocus()
+        setupControls()
 
-        setupGhostOverlayGestures()
-        setupButtons()
-
+        // Smooth fade-out of Vijay's View splash screen
         val splash = findViewById<LinearLayout>(R.id.splashOverlay)
         splash.postDelayed({
-            splash.animate().alpha(0f).setDuration(350).withEndAction {
+            splash.animate().alpha(0f).setDuration(300).withEndAction {
                 splash.visibility = View.GONE
             }.start()
-        }, 1400)
+        }, 1100)
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         } else {
-            requestPermissionLauncher.launch(Manifest.permission.CAMERA)
+            permissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
-    private fun detectDeviceCameraHardware(): String {
-        val brand = Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
-        val model = Build.MODEL
-        return try {
-            val camManager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            val camCount = camManager.cameraIdList.size
-            var hasFullPro = false
-            var maxMegapixels = 0
-            for (id in camManager.cameraIdList) {
-                val chars = camManager.getCameraCharacteristics(id)
-                val level = chars.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)
-                if (level == CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_3 ||
-                    level == CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL) {
-                    hasFullPro = true
-                }
-                val activeRect = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
-                if (activeRect != null) {
-                    val mp = (activeRect.width() * activeRect.height()) / 1_000_000
-                    if (mp > maxMegapixels) maxMegapixels = mp
-                }
-            }
-            val tier = if (hasFullPro) "Pro-Sensor" else "Smart-HDR"
-            "$brand $model ($camCount Lenses • ${maxMegapixels}MP $tier)"
-        } catch (e: Exception) {
-            "$brand $model (Adaptive AI)"
-        }
-    }
-
-    private fun getOrCreateKeystoreKey(): SecretKey {
-        val alias = "VijaysViewApiKeyAlias"
-        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        keyStore.getKey(alias, null)?.let { return it as SecretKey }
-
-        val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        val spec = KeyGenParameterSpec.Builder(
-            alias,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-        keyGen.init(spec)
-        return keyGen.generateKey()
-    }
-
-    private fun saveEncryptedApiKey(plainKey: String) {
-        val prefs = getSharedPreferences("vijays_view_vault", Context.MODE_PRIVATE)
-        if (plainKey.isEmpty()) {
-            prefs.edit().remove("enc_key").remove("enc_iv").apply()
-            return
-        }
-        try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKeystoreKey())
-            val encryptedBytes = cipher.doFinal(plainKey.toByteArray(Charsets.UTF_8))
-            prefs.edit()
-                .putString("enc_key", Base64.encodeToString(encryptedBytes, Base64.NO_WRAP))
-                .putString("enc_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-                .apply()
-        } catch (e: Exception) {
-            prefs.edit().putString("fallback_key", plainKey).apply()
-        }
-    }
-
-    private fun loadEncryptedApiKey(): String {
-        val prefs = getSharedPreferences("vijays_view_vault", Context.MODE_PRIVATE)
-        val encKey = prefs.getString("enc_key", null)
-        val encIv = prefs.getString("enc_iv", null)
-        if (encKey != null && encIv != null) {
-            return try {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                val spec = GCMParameterSpec(128, Base64.decode(encIv, Base64.NO_WRAP))
-                cipher.init(Cipher.DECRYPT_MODE, getOrCreateKeystoreKey(), spec)
-                String(cipher.doFinal(Base64.decode(encKey, Base64.NO_WRAP)), Charsets.UTF_8)
-            } catch (e: Exception) {
-                ""
-            }
-        }
-        return prefs.getString("fallback_key", "") ?: ""
+    private fun resetGhostTransform() {
+        ghostScale = 1.0f
+        ghostRotation = 0f
+        ivGhostOverlay.scaleX = 1f
+        ivGhostOverlay.scaleY = 1f
+        ivGhostOverlay.rotation = 0f
+        ivGhostOverlay.translationX = 0f
+        ivGhostOverlay.translationY = 0f
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun setupGhostOverlayGestures() {
+    private fun setupGhostTouchGestures() {
         scaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                ghostScale = (ghostScale * detector.scaleFactor).coerceIn(0.4f, 3.0f)
+                ghostScale = (ghostScale * detector.scaleFactor).coerceIn(0.35f, 3.5f)
                 ivGhostOverlay.scaleX = ghostScale
                 ivGhostOverlay.scaleY = ghostScale
                 return true
@@ -316,8 +229,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     lastTouchX = event.rawX
                     lastTouchY = event.rawY
                 }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (event.pointerCount == 2) {
+                        prevAngle = getPointerAngle(event)
+                    }
+                }
                 MotionEvent.ACTION_MOVE -> {
-                    if (!scaleDetector.isInProgress) {
+                    if (event.pointerCount == 2) {
+                        val currAngle = getPointerAngle(event)
+                        ghostRotation += (currAngle - prevAngle)
+                        v.rotation = ghostRotation
+                        prevAngle = currAngle
+                    } else if (!scaleDetector.isInProgress) {
                         v.translationX += (event.rawX - lastTouchX)
                         v.translationY += (event.rawY - lastTouchY)
                         lastTouchX = event.rawX
@@ -328,7 +251,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             true
         }
 
-        findViewById<SeekBar>(R.id.seekOverlayOpacity).setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        findViewById<SeekBar>(R.id.seekGhostOpacity).setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 ivGhostOverlay.alpha = progress / 100f
             }
@@ -336,118 +259,205 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             override fun onStopTrackingTouch(sb: SeekBar?) {}
         })
 
-        findViewById<Button>(R.id.btnClearOverlay).setOnClickListener {
+        findViewById<TextView>(R.id.btnResetGhost).setOnClickListener { resetGhostTransform() }
+
+        findViewById<TextView>(R.id.btnCloseGhost).setOnClickListener {
             ivGhostOverlay.setImageDrawable(null)
             ivGhostOverlay.visibility = View.GONE
-            layoutOverlayControls.visibility = View.GONE
+            layoutGhostControls.visibility = View.GONE
+            updateStatusLine()
         }
     }
 
-    private fun setupButtons() {
-        val btnPortrait = findViewById<Button>(R.id.btnPresetPortrait)
-        val btnFullBody = findViewById<Button>(R.id.btnPresetFullBody)
-        val btnLowAngle = findViewById<Button>(R.id.btnPresetLowAngle)
-        val btnCinematic = findViewById<Button>(R.id.btnPresetCinematic)
-        val btnSelfie = findViewById<Button>(R.id.btnPresetSelfie)
-        val allPresetBtns = listOf(btnPortrait, btnFullBody, btnLowAngle, btnCinematic, btnSelfie)
+    private fun getPointerAngle(event: MotionEvent): Float {
+        val dx = (event.getX(0) - event.getX(1)).toDouble()
+        val dy = (event.getY(0) - event.getY(1)).toDouble()
+        return Math.toDegrees(atan2(dy, dx)).toFloat()
+    }
 
-        fun selectPreset(key: String, chosen: Button) {
-            activePreset = presets[key]!!
-            overlayView.targetNormX = activePreset.targetScreenX
-            alignedStartTime = 0L
+    // --- FRAMED FEATURE: TAP TO FOCUS/EV OR DRAG TO DRAW YOUR OWN FRAME ---
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupViewfinderTouchToFrameAndFocus() {
+        overlayView.setOnTouchListener { _, event ->
+            val w = overlayView.width.toFloat().coerceAtLeast(1f)
+            val h = overlayView.height.toFloat().coerceAtLeast(1f)
 
-            for (b in allPresetBtns) {
-                val active = b == chosen
-                b.backgroundTintList = ColorStateList.valueOf(
-                    if (active) Color.parseColor("#00FF88") else Color.parseColor("#232530")
-                )
-                b.setTextColor(if (active) Color.BLACK else Color.WHITE)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    drawStartX = event.x
+                    drawStartY = event.y
+                    isDrawingFrame = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dist = hypot(event.x - drawStartX, event.y - drawStartY)
+                    if (dist > 45f) {
+                        isDrawingFrame = true
+                        val left = min(drawStartX, event.x) / w
+                        val right = max(drawStartX, event.x) / w
+                        val top = min(drawStartY, event.y) / h
+                        val bottom = max(drawStartY, event.y) / h
+                        overlayView.targetRectNorm = RectF(left, top, right, bottom)
+                        overlayView.invalidate()
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (isDrawingFrame) {
+                        tvSubtleHint.text = "CUSTOM FRAME LOCKED  •  LINE UP SUBJECT"
+                    } else {
+                        // Single Tap: Trigger iOS Yellow Focus Box + Show Exposure Slider
+                        triggerTapToFocus(event.x, event.y)
+                    }
+                }
             }
-
-            val targetLens = if (activePreset.preferFrontCamera)
-                CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
-            if (lensFacing != targetLens) {
-                lensFacing = targetLens
-                currentZoom = 1.0f
-                startCamera()
-            }
-        }
-
-        btnPortrait.setOnClickListener { selectPreset("Auto Portrait", btnPortrait) }
-        btnFullBody.setOnClickListener { selectPreset("Full Body", btnFullBody) }
-        btnLowAngle.setOnClickListener { selectPreset("Hero Low-Angle", btnLowAngle) }
-        btnCinematic.setOnClickListener { selectPreset("Rule of Thirds", btnCinematic) }
-        btnSelfie.setOnClickListener { selectPreset("Selfie / Vlog", btnSelfie) }
-
-        findViewById<Button>(R.id.btnImportPose).setOnClickListener {
-            pickReferenceImageLauncher.launch("image/*")
-        }
-
-        val btnPoseSilhouette = findViewById<Button>(R.id.btnPoseSilhouette)
-        btnPoseSilhouette.setOnClickListener {
-            poseGuideIndex = (poseGuideIndex + 1) % poseGuideNames.size
-            overlayView.poseSilhouetteMode = poseGuideIndex
-            btnPoseSilhouette.text = "🧍 ${poseGuideNames[poseGuideIndex]}"
-            overlayView.invalidate()
-        }
-
-        val btnAspect = findViewById<Button>(R.id.btnAspectRatio)
-        btnAspect.setOnClickListener {
-            aspectIndex = (aspectIndex + 1) % aspectNames.size
-            overlayView.aspectMode = aspectIndex
-            btnAspect.text = "📐 ${aspectNames[aspectIndex]}"
-            overlayView.invalidate()
-        }
-
-        val btnFilm = findViewById<Button>(R.id.btnFilmLook)
-        btnFilm.setOnClickListener {
-            filmIndex = (filmIndex + 1) % filmLooks.size
-            val look = filmLooks[filmIndex]
-            overlayView.filmTintColor = look.second
-            btnFilm.text = "🎨 ${look.first}"
-            overlayView.invalidate()
-        }
-
-        findViewById<Button>(R.id.btnApiKey).setOnClickListener { showApiKeyDialog() }
-
-        val btnVoice = findViewById<Button>(R.id.btnVoiceToggle)
-        btnVoice.setOnClickListener {
-            voiceEnabled = !voiceEnabled
-            btnVoice.text = if (voiceEnabled) "🔊 Voice" else "🔇 Muted"
-            btnVoice.setTextColor(if (voiceEnabled) Color.parseColor("#00FF88") else Color.GRAY)
-        }
-
-        findViewById<Button>(R.id.btnAiCritique).setOnClickListener { requestCloudAiCritique(suggestMode = false) }
-        findViewById<Button>(R.id.btnSuggestPoses).setOnClickListener { requestCloudAiCritique(suggestMode = true) }
-        tvAiCritiqueBanner.setOnClickListener { tvAiCritiqueBanner.visibility = View.GONE }
-
-        val btnAutoSnap = findViewById<Button>(R.id.btnToggleAutoSnap)
-        btnAutoSnap.setOnClickListener {
-            autoSnapEnabled = !autoSnapEnabled
-            alignedStartTime = 0L
-            overlayView.countdownText = ""
-            btnAutoSnap.text = if (autoSnapEnabled) "Auto-Snap: ON" else "Auto-Snap: OFF"
-            btnAutoSnap.backgroundTintList = ColorStateList.valueOf(
-                if (autoSnapEnabled) Color.parseColor("#00695C") else Color.parseColor("#37474F")
-            )
-        }
-
-        val btnFlip = findViewById<Button>(R.id.btnFlipCamera)
-        btnFlip.setOnClickListener {
-            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
-                CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
-            currentZoom = 1.0f
-            startCamera()
-        }
-        btnFlip.setOnLongClickListener {
-            overlayView.showGrid = !overlayView.showGrid
-            overlayView.invalidate()
-            Toast.makeText(this, "Grid: ${if (overlayView.showGrid) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
             true
         }
+    }
 
-        ivLastThumbnail.setOnClickListener {
-            lastSavedPhotoUri?.let { uri ->
+    private fun triggerTapToFocus(x: Float, y: Float) {
+        val cam = camera ?: return
+        overlayView.focusTapPoint = PointF(x, y)
+        overlayView.focusTapTimestamp = System.currentTimeMillis()
+        overlayView.invalidate()
+
+        layoutEvSlider.visibility = View.VISIBLE
+        layoutEvSlider.removeCallbacks(hideEvRunnable)
+        layoutEvSlider.postDelayed(hideEvRunnable, 3500)
+
+        val pt = viewFinder.meteringPointFactory.createPoint(x, y)
+        val action = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+            .setAutoCancelDuration(4, TimeUnit.SECONDS)
+            .build()
+        cam.cameraControl.startFocusAndMetering(action)
+    }
+
+    private val hideEvRunnable = Runnable {
+        layoutEvSlider.visibility = View.GONE
+    }
+
+    private fun setupControls() {
+        // Top Bar: Aspect Ratio (3:4, 4:5, 1:1, 9:16)
+        val btnAspect = findViewById<TextView>(R.id.btnAspect)
+        btnAspect.setOnClickListener {
+            aspectIndex = (aspectIndex + 1) % aspectLabels.size
+            overlayView.aspectMode = aspectIndex
+            btnAspect.text = aspectLabels[aspectIndex]
+            overlayView.invalidate()
+        }
+
+        // Top Bar: Grid & Level Toggle
+        val btnGrid = findViewById<TextView>(R.id.btnGridLevel)
+        btnGrid.setOnClickListener {
+            overlayView.showGrid = !overlayView.showGrid
+            btnGrid.setTextColor(if (overlayView.showGrid) Color.parseColor("#FFD60A") else Color.parseColor("#8E8E93"))
+            overlayView.invalidate()
+        }
+
+        // Top Bar: Print Frame Finishing (Plain, White Frame, Film Date Stamp)
+        val btnPrint = findViewById<TextView>(R.id.btnPrintFinish)
+        btnPrint.setOnClickListener {
+            printFinishIndex = (printFinishIndex + 1) % printFinishLabels.size
+            btnPrint.text = printFinishLabels[printFinishIndex]
+            btnPrint.setTextColor(if (printFinishIndex > 0) Color.parseColor("#FFD60A") else Color.WHITE)
+        }
+
+        // Top Bar: Skin Softening Toggle
+        val btnSoft = findViewById<TextView>(R.id.btnSkinSmooth)
+        btnSoft.setOnClickListener {
+            skinSoftEnabled = !skinSoftEnabled
+            btnSoft.text = if (skinSoftEnabled) "Soft: ON" else "Soft: OFF"
+            btnSoft.setTextColor(if (skinSoftEnabled) Color.parseColor("#FFD60A") else Color.parseColor("#AEAEB2"))
+        }
+
+        // Exposure Slider
+        findViewById<SeekBar>(R.id.seekExposure).setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                val cam = camera ?: return
+                val state = cam.cameraInfo.exposureState
+                if (state.isExposureCompensationSupported) {
+                    val range = state.exposureCompensationRange
+                    val normalized = (progress - 50) / 50f
+                    val idx = (normalized * range.upper).toInt().coerceIn(range.lower, range.upper)
+                    cam.cameraControl.setExposureCompensationIndex(idx)
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+
+        // Film Stock Carousel
+        val filmViews = listOf(
+            findViewById<TextView>(R.id.filmClean),
+            findViewById<TextView>(R.id.filmP400),
+            findViewById<TextView>(R.id.filmN1600),
+            findViewById<TextView>(R.id.filmRelic),
+            findViewById<TextView>(R.id.filmGolden),
+            findViewById<TextView>(R.id.filmMono)
+        )
+        filmViews.forEachIndexed { index, textView ->
+            textView.setOnClickListener {
+                activeFilmIndex = index
+                filmViews.forEachIndexed { i, tv ->
+                    tv.setTextColor(if (i == index) Color.parseColor("#FFD60A") else Color.parseColor("#8E8E93"))
+                }
+                overlayView.filmWashColor = filmRecipes[index].washColor
+                overlayView.invalidate()
+                updateStatusLine()
+            }
+        }
+
+        // Framed Action Pills: Overlay | Poses | Auto Frame
+        findViewById<TextView>(R.id.btnLoadOverlay).setOnClickListener {
+            pickOverlayLauncher.launch("image/*")
+        }
+
+        val btnPoses = findViewById<TextView>(R.id.btnPoseLibrary)
+        btnPoses.setOnClickListener {
+            poseGuideIndex = (poseGuideIndex + 1) % poseGuideLabels.size
+            overlayView.poseGuideIndex = poseGuideIndex
+            btnPoses.text = poseGuideLabels[poseGuideIndex]
+            btnPoses.setTextColor(if (poseGuideIndex > 0) Color.parseColor("#FFD60A") else Color.WHITE)
+            overlayView.invalidate()
+        }
+
+        val btnAutoFrame = findViewById<TextView>(R.id.btnAutoScan)
+        btnAutoFrame.setOnClickListener {
+            autoFrameEnabled = !autoFrameEnabled
+            if (autoFrameEnabled) {
+                btnAutoFrame.text = "Auto Frame: ON"
+                btnAutoFrame.setBackgroundColor(Color.parseColor("#FFD60A"))
+                btnAutoFrame.setTextColor(Color.BLACK)
+                // Place ideal Rule-of-Thirds composition reticle
+                overlayView.targetRectNorm = RectF(0.24f, 0.20f, 0.76f, 0.78f)
+                tvSubtleHint.text = "SCANNING SUBJECT  •  ALIGN INSIDE BRACKETS"
+            } else {
+                btnAutoFrame.text = "Auto Frame"
+                btnAutoFrame.setBackgroundColor(Color.parseColor("#2C2C2E"))
+                btnAutoFrame.setTextColor(Color.parseColor("#FFD60A"))
+                overlayView.targetRectNorm = null
+                overlayView.subjectRectNorm = null
+                updateStatusLine()
+            }
+            overlayView.invalidate()
+        }
+
+        // Shutter Button
+        findViewById<FrameLayout>(R.id.btnShutter).setOnClickListener {
+            shutterInner.animate().scaleX(0.84f).scaleY(0.84f).setDuration(80).withEndAction {
+                shutterInner.animate().scaleX(1f).scaleY(1f).setDuration(80).start()
+            }.start()
+            capturePhoto()
+        }
+
+        // Flip Front/Back Camera
+        findViewById<TextView>(R.id.btnFlipLens).setOnClickListener {
+            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
+                CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+            startCamera()
+        }
+
+        // Open Last Photo in Gallery
+        ivLastPhoto.setOnClickListener {
+            lastSavedUri?.let { uri ->
                 val intent = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri, "image/*")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -455,15 +465,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 startActivity(intent)
             }
         }
+    }
 
-        findViewById<Button>(R.id.btnCapture).setOnClickListener { takePhoto() }
+    private fun updateStatusLine() {
+        val filmName = filmRecipes[activeFilmIndex].id
+        tvSubtleHint.text = "$filmName FILM  •  TAP FOCUS OR DRAG FRAME"
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
     private fun startCamera() {
-        val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
-        cameraProviderFuture.addListener({
-            val cameraProvider = cameraProviderFuture.get()
+        val providerFuture = ProcessCameraProvider.getInstance(this)
+        providerFuture.addListener({
+            val provider = providerFuture.get()
             val preview = Preview.Builder().build().also {
                 it.surfaceProvider = viewFinder.surfaceProvider
             }
@@ -472,26 +485,25 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                 .build()
 
-            val imageAnalyzer = ImageAnalysis.Builder()
+            val analyzer = ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
                 .also {
-                    it.setAnalyzer(cameraExecutor) { imageProxy -> processFrame(imageProxy) }
+                    it.setAnalyzer(cameraExecutor) { proxy -> analyzeSubjectFrame(proxy) }
                 }
 
             val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
             try {
-                cameraProvider.unbindAll()
-                camera = cameraProvider.bindToLifecycle(this, selector, preview, imageCapture, imageAnalyzer)
+                provider.unbindAll()
+                camera = provider.bindToLifecycle(this, selector, preview, imageCapture, analyzer)
 
                 camera?.let { cam ->
-                    val cam2Control = Camera2CameraControl.from(cam.cameraControl)
-                    val options = CaptureRequestOptions.Builder()
+                    val cam2 = Camera2CameraControl.from(cam.cameraControl)
+                    val opts = CaptureRequestOptions.Builder()
                         .setCaptureRequestOption(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_HIGH_QUALITY)
                         .setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY)
-                        .setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY)
                         .build()
-                    cam2Control.setCaptureRequestOptions(options)
+                    cam2.setCaptureRequestOptions(opts)
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -500,278 +512,185 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     @OptIn(ExperimentalGetImage::class)
-    private fun processFrame(imageProxy: ImageProxy) {
-        val mediaImage = imageProxy.image ?: run {
+    private fun analyzeSubjectFrame(imageProxy: ImageProxy) {
+        val target = overlayView.targetRectNorm
+        if (target == null) {
             imageProxy.close()
             return
         }
 
-        latestFrameBitmap = imageProxy.toBitmap()
-
-        val yBuffer = imageProxy.planes[0].buffer
-        val data = ByteArray(yBuffer.remaining())
-        yBuffer.get(data)
-        var sum = 0L
-        for (i in data.indices step 16) sum += (data[i].toInt() and 0xFF)
-        val luminance = sum / (data.size / 16).coerceAtLeast(1)
-
+        val mediaImage = imageProxy.image ?: run {
+            imageProxy.close()
+            return
+        }
         val rotation = imageProxy.imageInfo.rotationDegrees
-        val image = InputImage.fromMediaImage(mediaImage, rotation)
-        val effectiveW = if (rotation == 90 || rotation == 270) image.height else image.width
-        val effectiveH = if (rotation == 90 || rotation == 270) image.width else image.height
+        val inputImg = InputImage.fromMediaImage(mediaImage, rotation)
+        val effW = (if (rotation == 90 || rotation == 270) inputImg.height else inputImg.width).toFloat()
+        val effH = (if (rotation == 90 || rotation == 270) inputImg.width else inputImg.height).toFloat()
 
-        poseDetector.process(image)
+        poseDetector.process(inputImg)
             .addOnSuccessListener { pose: Pose ->
+                val lms = pose.allPoseLandmarks.filter { it.inFrameLikelihood > 0.55f }
                 runOnUiThread {
-                    evaluateAndGuide(pose.allPoseLandmarks, luminance, effectiveW.toFloat(), effectiveH.toFloat())
+                    if (lms.isEmpty()) {
+                        overlayView.subjectRectNorm = null
+                        overlayView.isFrameAligned = false
+                    } else {
+                        var minX = 1f; var maxX = 0f; var minY = 1f; var maxY = 0f
+                        for (lm in lms) {
+                            var nx = lm.position.x / effW
+                            val ny = lm.position.y / effH
+                            if (lensFacing == CameraSelector.LENS_FACING_FRONT) nx = 1f - nx
+                            minX = min(minX, nx); maxX = max(maxX, nx)
+                            minY = min(minY, ny); maxY = max(maxY, ny)
+                        }
+                        val subj = RectF(minX, minY, maxX, maxY)
+                        overlayView.subjectRectNorm = subj
+
+                        val aligned = abs(subj.centerX() - target.centerX()) < 0.08f &&
+                            abs(subj.centerY() - target.centerY()) < 0.10f
+                        overlayView.isFrameAligned = aligned
+                        shutterInner.setBackgroundColor(
+                            if (aligned) Color.parseColor("#FFD60A") else Color.WHITE
+                        )
+                        if (aligned && !wasAlignedLastFrame) {
+                            triggerSubtleHaptic()
+                            tvSubtleHint.text = "FRAMED PERFECTLY  •  TAP SHUTTER"
+                        }
+                        wasAlignedLastFrame = aligned
+                    }
+                    overlayView.invalidate()
                 }
             }
             .addOnCompleteListener { imageProxy.close() }
     }
 
-    private fun evaluateAndGuide(
-        landmarks: List<PoseLandmark>,
-        luminance: Long,
-        frameW: Float,
-        frameH: Float
-    ) {
-        val cam = camera ?: return
-        val now = System.currentTimeMillis()
-
-        overlayView.rollDegrees = currentRollDeg
-
-        var lightLabel = "Balanced"
-        if (now - lastHardwareAdjustTime > 350) {
-            val expState = cam.cameraInfo.exposureState
-            if (expState.isExposureCompensationSupported) {
-                val range = expState.exposureCompensationRange
-                val baseEv = when {
-                    luminance < 75 -> (range.upper * 0.55).toInt().also { lightLabel = "Low-Light Boost" }
-                    luminance > 205 -> (range.lower * 0.45).toInt().also { lightLabel = "Bright Highlight Fix" }
-                    else -> 0
-                }
-                val finalEv = (baseEv + activePreset.evBiasOffset).coerceIn(range.lower, range.upper)
-                cam.cameraControl.setExposureCompensationIndex(finalEv)
-            }
-        }
-
-        if (landmarks.isEmpty()) {
-            alignedStartTime = 0L
-            overlayView.isAligned = false
-            overlayView.posePoints = emptyList()
-            overlayView.offsetX = 0f
-            overlayView.tiltErrorDeg = currentPitchDeg - activePreset.idealPitchDeg
-            overlayView.guidanceText = "Step into frame (${activePreset.name})"
-            overlayView.countdownText = ""
-            overlayView.invalidate()
-            tvAutoMetrics.text = "$deviceProfileSummary | $lightLabel"
-            return
-        }
-
-        var minX = Float.MAX_VALUE
-        var maxX = Float.MIN_VALUE
-        var minY = Float.MAX_VALUE
-        var maxY = Float.MIN_VALUE
-        val normalizedPoints = mutableListOf<PointF>()
-        var nosePoint: PointF? = null
-        var leftEyeVisible = false
-        var rightEyeVisible = false
-
-        for (lm in landmarks) {
-            if (lm.inFrameLikelihood > 0.55f) {
-                var nx = lm.position.x / frameW
-                val ny = lm.position.y / frameH
-                if (lensFacing == CameraSelector.LENS_FACING_FRONT) nx = 1f - nx
-                normalizedPoints.add(PointF(nx, ny))
-
-                when (lm.landmarkType) {
-                    PoseLandmark.NOSE -> nosePoint = PointF(nx, ny)
-                    PoseLandmark.LEFT_EYE -> leftEyeVisible = true
-                    PoseLandmark.RIGHT_EYE -> rightEyeVisible = true
-                }
-                minX = min(minX, nx)
-                maxX = max(maxX, nx)
-                minY = min(minY, ny)
-                maxY = max(maxY, ny)
-            }
-        }
-        overlayView.posePoints = normalizedPoints
-        val isFacingCamera = (nosePoint != null && (leftEyeVisible || rightEyeVisible))
-
-        if (nosePoint != null && now - lastFocusTime > 1600 && viewFinder.width > 0) {
-            lastFocusTime = now
-            val factory = viewFinder.meteringPointFactory
-            val pt = factory.createPoint(nosePoint.x * viewFinder.width, nosePoint.y * viewFinder.height)
-            val action = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
-                .setAutoCancelDuration(3, java.util.concurrent.TimeUnit.SECONDS)
-                .build()
-            cam.cameraControl.startFocusAndMetering(action)
-        }
-
-        val subjectHeightFill = (maxY - minY).coerceIn(0.05f, 1.0f)
-        val subjectCenterX = (minX + maxX) / 2f
-        val horizontalError = subjectCenterX - activePreset.targetScreenX
-        val tiltError = currentPitchDeg - activePreset.idealPitchDeg
-
-        if (now - lastHardwareAdjustTime > 350) {
-            lastHardwareAdjustTime = now
-            val maxZoom = cam.cameraInfo.zoomState.value?.maxZoomRatio ?: 4.0f
-            val fillDiff = activePreset.targetSubjectFill - subjectHeightFill
-            if (abs(fillDiff) > 0.08f) {
-                currentZoom = (currentZoom + (fillDiff * 0.6f)).coerceIn(1.0f, maxZoom)
-                cam.cameraControl.setZoomRatio(currentZoom)
-            }
-        }
-
-        val isCentered = abs(horizontalError) < 0.08f
-        val isAngleGood = abs(tiltError) < 7.0f
-        val isLevelGood = abs(currentRollDeg) < 4.5f
-        val isZoomGood = abs(activePreset.targetSubjectFill - subjectHeightFill) < 0.14f
-
-        val (uiText, spokenText) = when {
-            !isLevelGood -> "⚖ Level phone horizon" to "Level phone"
-            horizontalError < -0.08f -> "⬅ Move camera LEFT" to "Move left"
-            horizontalError > 0.08f -> "➡ Move camera RIGHT" to "Move right"
-            tiltError < -7.0f -> "⬆ Tilt camera UP" to "Tilt up"
-            tiltError > 7.0f -> "⬇ Tilt camera DOWN" to "Tilt down"
-            subjectHeightFill > activePreset.targetSubjectFill + 0.14f && currentZoom <= 1.05f -> "🚶 Step back slightly" to "Step back"
-            !isZoomGood -> "🔍 Auto-adjusting zoom..." to ""
-            !isFacingCamera -> "👀 Look toward camera!" to "Look at camera"
-            else -> "✨ Perfect! Hold steady" to "Hold steady"
-        }
-
-        if (voiceEnabled && spokenText.isNotEmpty() &&
-            (spokenText != lastSpokenInstruction || now - lastSpokenTime > 3500)) {
-            lastSpokenInstruction = spokenText
-            lastSpokenTime = now
-            tts?.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, "guide")
-        }
-
-        val allAligned = isCentered && isAngleGood && isLevelGood && isZoomGood
-        if (allAligned && !overlayView.isAligned) {
-            triggerAlignmentHaptic()
-        }
-
-        overlayView.offsetX = horizontalError
-        overlayView.tiltErrorDeg = tiltError
-        overlayView.isAligned = allAligned
-        overlayView.guidanceText = uiText
-
-        if (allAligned && autoSnapEnabled && !isCapturing) {
-            if (alignedStartTime == 0L) alignedStartTime = now
-            val elapsed = now - alignedStartTime
-            when {
-                elapsed < 650 -> overlayView.countdownText = "2"
-                elapsed < 1300 -> overlayView.countdownText = "1"
-                else -> {
-                    overlayView.countdownText = ""
-                    alignedStartTime = 0L
-                    takePhoto()
-                }
-            }
-        } else {
-            alignedStartTime = 0L
-            overlayView.countdownText = ""
-        }
-
-        overlayView.invalidate()
-        tvAutoMetrics.text = "${activePreset.name} | ${String.format("%.1f", currentZoom)}x | $lightLabel | $deviceProfileSummary"
-    }
-
-    private fun triggerAlignmentHaptic() {
+    private fun triggerSubtleHaptic() {
         try {
-            val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator?.vibrate(VibrationEffect.createOneShot(45, VibrationEffect.DEFAULT_AMPLITUDE))
+                v?.vibrate(VibrationEffect.createOneShot(30, VibrationEffect.DEFAULT_AMPLITUDE))
             }
         } catch (_: Exception) {}
     }
 
-    private fun showApiKeyDialog() {
-        val input = EditText(this).apply {
-            hint = "Paste Gemini API Key (AIza...)"
-            setText(loadEncryptedApiKey())
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Vijay's View • Cloud AI Key")
-            .setMessage("Your API key is encrypted locally using Android Hardware Keystore (AES-256).")
-            .setView(input)
-            .setPositiveButton("Save Securely") { _, _ ->
-                saveEncryptedApiKey(input.text.toString().trim())
-                Toast.makeText(this, "API Key encrypted & saved!", Toast.LENGTH_SHORT).show()
+    private fun capturePhoto() {
+        val capture = imageCapture ?: return
+        capture.takePicture(ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureSuccess(imageProxy: ImageProxy) {
+                val raw = imageProxy.toBitmap()
+                val rotation = imageProxy.imageInfo.rotationDegrees
+                imageProxy.close()
+
+                photoExecutor.execute {
+                    val matrix = Matrix().apply {
+                        postRotate(rotation.toFloat())
+                        if (lensFacing == CameraSelector.LENS_FACING_FRONT) postScale(-1f, 1f)
+                    }
+                    val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+                    val cropped = cropToAspect(rotated)
+                    val softened = if (skinSoftEnabled) applySubtleSkinSoften(cropped) else cropped
+                    val graded = applyFilmLook(softened)
+                    val finished = applyPrintFinish(graded)
+                    saveToCameraRoll(finished)
+                }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+
+            override fun onError(exc: ImageCaptureException) {
+                Toast.makeText(baseContext, "Capture error: ${exc.message}", Toast.LENGTH_SHORT).show()
+            }
+        })
     }
 
-    private fun requestCloudAiCritique(suggestMode: Boolean) {
-        val apiKey = loadEncryptedApiKey()
-        if (apiKey.isEmpty()) {
-            showApiKeyDialog()
-            return
-        }
-        val bmp = latestFrameBitmap ?: return
-
-        tvAiCritiqueBanner.visibility = View.VISIBLE
-        tvAiCritiqueBanner.text = if (suggestMode)
-            "💡 AI Director generating 3 tailored pose ideas..."
-        else
-            "✨ AI Coach analyzing pose, background & lighting..."
-
-        photoSaveExecutor.execute {
-            try {
-                val scale = 512f / max(bmp.width, bmp.height)
-                val scaled = Bitmap.createScaledBitmap(
-                    bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true
-                )
-                val baos = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, 75, baos)
-                val base64Img = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-
-                val prompt = if (suggestMode) {
-                    "Looking at this scene and lighting, suggest 3 easy, flattering poses (numbered 1-3, max 35 words total) that any beginner can do right here."
-                } else {
-                    "You are an expert photographer directing '${activePreset.name}' mode. Give 2 short, concrete fixes (max 28 words total) for posture, head tilt, or background clutter."
-                }
-
-                val payload = JSONObject().apply {
-                    put("contents", JSONArray().put(JSONObject().apply {
-                        put("parts", JSONArray()
-                            .put(JSONObject().put("text", prompt))
-                            .put(JSONObject().put("inline_data", JSONObject().apply {
-                                put("mime_type", "image/jpeg")
-                                put("data", base64Img)
-                            }))
-                        )
-                    }))
-                }
-
-                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    setRequestProperty("Content-Type", "application/json")
-                    connectTimeout = 10000
-                    readTimeout = 15000
-                    doOutput = true
-                }
-                conn.outputStream.use { it.write(payload.toString().toByteArray()) }
-
-                val responseText = conn.inputStream.bufferedReader().readText()
-                val advice = JSONObject(responseText)
-                    .getJSONArray("candidates").getJSONObject(0)
-                    .getJSONObject("content").getJSONArray("parts")
-                    .getJSONObject(0).getString("text").trim()
-
-                runOnUiThread {
-                    val prefix = if (suggestMode) "💡 Pose Ideas:\n" else "✨ AI Coach: "
-                    tvAiCritiqueBanner.text = "$prefix$advice\n(Tap to dismiss)"
-                    if (voiceEnabled) tts?.speak(advice, TextToSpeech.QUEUE_FLUSH, null, "coach")
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    tvAiCritiqueBanner.text = "AI Coach unavailable: Check internet or API key. (Tap to dismiss)"
-                }
+    private fun cropToAspect(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        return when (aspectIndex) {
+            0 -> { // 3:4
+                val th = min(h, (w * 4) / 3)
+                Bitmap.createBitmap(src, 0, (h - th) / 2, w, th)
             }
+            1 -> { // 4:5
+                val th = min(h, (w * 5) / 4)
+                Bitmap.createBitmap(src, 0, (h - th) / 2, w, th)
+            }
+            2 -> { // 1:1
+                val s = min(w, h)
+                Bitmap.createBitmap(src, (w - s) / 2, (h - s) / 2, s, s)
+            }
+            else -> src // 9:16
+        }
+    }
+
+    private fun applySubtleSkinSoften(src: Bitmap): Bitmap {
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawBitmap(src, 0f, 0f, null)
+        // Soft-focus bloom blend (22% opacity scaled soften)
+        val small = Bitmap.createScaledBitmap(src, src.width / 8, src.height / 8, true)
+        val blurred = Bitmap.createScaledBitmap(small, src.width, src.height, true)
+        val blendPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = 55 }
+        canvas.drawBitmap(blurred, 0f, 0f, blendPaint)
+        return out
+    }
+
+    private fun applyFilmLook(src: Bitmap): Bitmap {
+        val matrixVals = filmRecipes[activeFilmIndex].matrix ?: return src
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint().apply {
+            colorFilter = ColorMatrixColorFilter(ColorMatrix(matrixVals))
+        }
+        canvas.drawBitmap(src, 0f, 0f, paint)
+        return out
+    }
+
+    private fun applyPrintFinish(src: Bitmap): Bitmap {
+        if (printFinishIndex == 0) return src
+        val borderSide = (src.width * 0.045f).toInt()
+        val bottomExtra = if (printFinishIndex == 2) (src.height * 0.10f).toInt() else borderSide
+        val outW = src.width + borderSide * 2
+        val outH = src.height + borderSide + bottomExtra
+
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(if (printFinishIndex == 1) Color.WHITE else Color.parseColor("#F7F4EC"))
+        canvas.drawBitmap(src, borderSide.toFloat(), borderSide.toFloat(), null)
+
+        if (printFinishIndex == 2) {
+            // Classic Analog Film Date Stamp + Lens Specs
+            val stamp = SimpleDateFormat("''yy  MM  dd", Locale.US).format(Date())
+            val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#FF6D00")
+                textSize = (src.width * 0.032f)
+                typeface = Typeface.MONOSPACE
+                textAlign = Paint.Align.RIGHT
+            }
+            canvas.drawText(
+                "$stamp  •  ${filmRecipes[activeFilmIndex].id}",
+                (outW - borderSide).toFloat(),
+                (outH - borderSide * 0.8f),
+                stampPaint
+            )
+        }
+        return out
+    }
+
+    private fun saveToCameraRoll(bitmap: Bitmap) {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "VijaysView_${filmRecipes[activeFilmIndex].id}_${System.currentTimeMillis()}")
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+        }
+        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        if (uri != null) {
+            contentResolver.openOutputStream(uri)?.use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 96, out)
+            }
+            lastSavedUri = uri
+        }
+        runOnUiThread {
+            ivLastPhoto.setImageBitmap(bitmap)
+            Toast.makeText(baseContext, "Saved (${filmRecipes[activeFilmIndex].id})", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -780,7 +699,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val x = event.values[0]
             val y = event.values[1]
             val z = event.values[2]
-            currentPitchDeg = Math.toDegrees(atan2(z.toDouble(), sqrt((x * x + y * y).toDouble()))).toFloat()
             currentRollDeg = Math.toDegrees(atan2(x.toDouble(), y.toDouble())).toFloat()
         }
     }
@@ -797,90 +715,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sensorManager.unregisterListener(this)
     }
 
-    private fun takePhoto() {
-        val capture = imageCapture ?: return
-        isCapturing = true
-
-        capture.takePicture(ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageCapturedCallback() {
-            override fun onCaptureSuccess(imageProxy: ImageProxy) {
-                val rawBmp = imageProxy.toBitmap()
-                val rotation = imageProxy.imageInfo.rotationDegrees
-                imageProxy.close()
-
-                photoSaveExecutor.execute {
-                    val matrix = Matrix().apply {
-                        postRotate(rotation.toFloat())
-                        if (lensFacing == CameraSelector.LENS_FACING_FRONT) postScale(-1f, 1f)
-                    }
-                    val rotated = Bitmap.createBitmap(rawBmp, 0, 0, rawBmp.width, rawBmp.height, matrix, true)
-                    val cropped = applyAspectCrop(rotated)
-                    val graded = applyFilmColorGrade(cropped)
-                    saveBitmapToGallery(graded)
-                }
-            }
-
-            override fun onError(exc: ImageCaptureException) {
-                isCapturing = false
-                Toast.makeText(baseContext, "Capture error: ${exc.message}", Toast.LENGTH_SHORT).show()
-            }
-        })
-    }
-
-    private fun applyAspectCrop(src: Bitmap): Bitmap {
-        val w = src.width
-        val h = src.height
-        return when (aspectIndex) {
-            1 -> {
-                val targetH = min(h, (w * 4) / 3)
-                Bitmap.createBitmap(src, 0, (h - targetH) / 2, w, targetH)
-            }
-            2 -> {
-                val side = min(w, h)
-                Bitmap.createBitmap(src, (w - side) / 2, (h - side) / 2, side, side)
-            }
-            3 -> {
-                val targetW = min(w, (h * 9) / 16)
-                Bitmap.createBitmap(src, (w - targetW) / 2, 0, targetW, h)
-            }
-            else -> src
-        }
-    }
-
-    private fun applyFilmColorGrade(src: Bitmap): Bitmap {
-        val colorMatrixValues = filmLooks[filmIndex].third ?: return src
-        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val paint = Paint().apply {
-            colorFilter = ColorMatrixColorFilter(ColorMatrix(colorMatrixValues))
-        }
-        canvas.drawBitmap(src, 0f, 0f, paint)
-        return out
-    }
-
-    private fun saveBitmapToGallery(bitmap: Bitmap) {
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "VijaysView_${activePreset.name}_${System.currentTimeMillis()}")
-            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-        }
-        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-        if (uri != null) {
-            contentResolver.openOutputStream(uri)?.use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 96, out)
-            }
-            lastSavedPhotoUri = uri
-        }
-        runOnUiThread {
-            isCapturing = false
-            ivLastThumbnail.setImageBitmap(bitmap)
-            Toast.makeText(baseContext, "Saved via Vijay's View (${filmLooks[filmIndex].first})!", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     override fun onDestroy() {
         super.onDestroy()
-        tts?.shutdown()
         cameraExecutor.shutdown()
-        photoSaveExecutor.shutdown()
+        photoExecutor.shutdown()
         poseDetector.close()
     }
 }
